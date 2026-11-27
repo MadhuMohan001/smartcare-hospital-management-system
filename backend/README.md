@@ -161,6 +161,35 @@ Illustrative response envelope (API endpoints are not implemented yet):
 }
 ```
 
+## Centralized Exception Handling
+
+`GlobalExceptionHandler` is a `@RestControllerAdvice` that translates exceptions from request handling into a consistent `ApiErrorResponse`. Unlike `@ControllerAdvice`, which can be used with view-based controllers, `@RestControllerAdvice` applies response-body semantics to its handler methods.
+
+Custom runtime exceptions in `com.smartcare.exception` are intended for service-layer use:
+
+- `ResourceNotFoundException` → 404 Not Found.
+- `DuplicateResourceException` → 409 Conflict.
+- `BadRequestException` → 400 Bad Request.
+
+Validation failures, malformed request bodies, and parameter type mismatches return 400. Data-integrity conflicts return 409 without database details. Unexpected exceptions return a generic 500 response; internal exception details are not sent to clients. Custom exception messages intended for clients should be safe and must not contain credentials, identifiers, or sensitive patient information.
+
+Example validation error:
+
+```json
+{
+  "success": false,
+  "message": "Validation failed",
+  "status": 400,
+  "error": "Bad Request",
+  "timestamp": "2026-11-27T10:00:00Z",
+  "path": "/api/example",
+  "validationErrors": {
+    "email": "Email must be valid.",
+    "password": "Password is required."
+  }
+}
+```
+
 ## Repository Layer
 
 Spring Data JPA repository interfaces are in `com.smartcare.repository`. Each repository extends `JpaRepository`, which provides common persistence operations such as saving, deleting, finding by ID, paging, and sorting. Spring Data derives the additional queries from method names and the entity property paths; for example, `findByUser_Id` follows the entity's `user` relationship to its `id`. Methods returning `Page` accept a `Pageable` argument to limit and page potentially large results.
