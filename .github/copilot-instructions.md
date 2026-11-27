@@ -10,7 +10,7 @@ The complete Java Full Stack application must be delivered and working before an
 
 ### Backend
 
-- Java 17
+- Java 21
 - Spring Boot 3
 - Spring Security
 - Spring Data JPA
@@ -60,7 +60,7 @@ The complete Java Full Stack application must be delivered and working before an
 14. Implement one module at a time.
 15. Explain important Java and Spring concepts.
 16. Review existing code before modifying it.
-17. Maintain compatibility with Java 17.
+17. Target Java 21 compatibility.
 18. Ensure the application is suitable for a professional GitHub portfolio.
 
 ## AI Integration Policy

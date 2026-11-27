@@ -6,7 +6,7 @@ SmartCare is a full-stack hospital appointment and intelligent queue management 
 
 ```text
 smartcare-hospital-management-system/
-|-- backend/      Java and Spring Boot REST API
+|-- backend/      Java 21 and Spring Boot REST API
 |-- frontend/     React patient and staff web interface
 |-- database/     Database scripts, migrations, and schema documentation
 |-- ai-service/   Future AI integration service; no paid AI APIs currently
@@ -22,7 +22,7 @@ smartcare-hospital-management-system/
 
 ## Folder Purposes
 
-- **backend/** - Contains the Java 17, Spring Boot 3, Maven, Spring Security, JWT, JPA, Hibernate, WebSocket, and MySQL application.
+- **backend/** - Contains the Java 21, Spring Boot 3, Maven, Spring Security, JWT, JPA, Hibernate, WebSocket, and MySQL application.
 - **frontend/** - Contains the React, JavaScript, Axios, React Router, HTML, and CSS user interface.
 - **database/** - Contains MySQL schema files, seed data, migration scripts, and database setup documentation.
 - **ai-service/** - Reserved for future AI functionality. It will remain empty until the Java full-stack application is complete and no paid AI API integration is planned.
