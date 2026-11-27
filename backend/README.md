@@ -1,10 +1,10 @@
 # SmartCare Backend
 
-The backend uses Java 21, Spring Boot 3, and Maven. It currently exposes an unauthenticated health endpoint; domain features and authentication have not been implemented.
+The backend uses Java 21, Spring Boot 3, and Maven. It exposes an unauthenticated health endpoint and defines the initial hospital domain persistence model. REST APIs, authentication, and business workflows are not implemented.
 
 ## Prerequisites
 
-- Java 17 or newer. The Maven compiler targets Java 17 bytecode and APIs.
+- Java 21. The Maven compiler targets Java 21 bytecode and APIs.
 - Maven 3.9 or newer.
 - MySQL Server running locally.
 - A MySQL account with access to the `smartcare_db` database.
@@ -86,6 +86,41 @@ Expected response:
 
 Only `/api/health` is permitted by the initial security configuration. Other routes remain denied.
 
-## Hibernate Development Settings
+## Hospital Domain Entities
 
-Schema generation is set to `none` because the project has no domain entities or migrations yet; this avoids unexpected database changes. `validate` is not enabled. Hibernate SQL statements are logged at DEBUG level for development, without enabling bind-parameter logging that could expose values.
+Entities are in `com.smartcare.entity`; enums are in `com.smartcare.entity.enums`.
+
+| Entity | Purpose and relationships |
+|---|---|
+| `User` | Shared account details and a `UserRole`. |
+| `Patient` | Patient profile; one-to-one with `User`. |
+| `Doctor` | Doctor profile; one-to-one with `User`, many-to-one with `Department`. |
+| `Department` | Hospital department; may be referenced by many doctors. |
+| `DoctorSchedule` | Weekly schedule; many-to-one with `Doctor`. |
+| `Appointment` | Patient visit reservation; many-to-one with `Patient` and `Doctor`. |
+| `QueueEntry` | Queue record; one-to-one with `Appointment`, many-to-one with `Patient` and `Doctor`. |
+| `Notification` | User notification; many-to-one with `User`. |
+
+Relationships are unidirectional and use lazy fetching where appropriate. No cascading operations are configured, so saving or deleting one entity will not implicitly save or delete related entities. Entities are persistence models only and must not be returned directly from REST endpoints; use DTOs when API work begins.
+
+### Enums
+
+- `UserRole`: `ROLE_PATIENT`, `ROLE_DOCTOR`, `ROLE_ADMIN`.
+- `AppointmentStatus`: `BOOKED`, `CHECKED_IN`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `NO_SHOW`.
+- `QueueEntryStatus`: `WAITING`, `CALLED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`.
+- `DoctorSchedule.dayOfWeek` uses `java.time.DayOfWeek`.
+
+Enums are stored as strings so database values remain readable and are not tied to ordinal positions.
+
+### Mapping Decisions
+
+- Tables use explicit plural snake-case names. MySQL identity columns generate `Long` IDs.
+- User email and department name are unique and non-null. Patient/doctor user links and queue-entry appointment links are one-to-one unique foreign keys.
+- Consultation fees use `DECIMAL(10,2)`. Password storage allows up to 255 characters for a future BCrypt hash; this model does not hash or authenticate passwords.
+- User and appointment creation/update timestamps and notification creation timestamps are populated in UTC by JPA lifecycle callbacks.
+- Doctor schedules have a unique constraint for the exact doctor, weekday, start-time, and end-time window. This prevents exact duplicates but not overlapping schedules.
+- Queue numbers are not globally unique. Enforcing uniqueness per doctor and appointment date requires the date to be part of a database constraint; because the requested queue fields do not include a queue date, this needs a later migration/design decision. Appointment double-booking and concurrent queue assignment also require transactional logic and database-level protection; entity constraints alone do not solve them.
+- `User.role` is an enum as requested here. The architecture document describes a possible separate role table; that more configurable model is not implemented in this initial entity task.
+- Hibernate schema generation remains `none` because no migrations have been established. Entity compilation and unit tests do not validate or create a MySQL schema.
+
+Hibernate SQL statements are logged at DEBUG level for development; bind-parameter logging is not enabled.
