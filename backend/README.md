@@ -125,6 +125,42 @@ Enums are stored as strings so database values remain readable and are not tied 
 
 Hibernate SQL statements are logged at DEBUG level for development; bind-parameter logging is not enabled.
 
+## DTOs and Request Validation
+
+Request DTOs are in `com.smartcare.dto.request`, response DTOs are in `com.smartcare.dto.response`, and the existing health response remains in `com.smartcare.dto`. DTOs define API input/output contracts; entities represent persistence state. Controllers should validate requests and map to DTOs rather than accepting or returning JPA entities.
+
+Jakarta Validation constraints are declared on request record components. A future controller can trigger them with `@Valid`; validation failures can then be translated into API errors by the separately planned exception-handling layer. Appointment dates use `@FutureOrPresent`, allowing bookings for today. Password fields exist only on request DTOs; response DTOs do not contain a password or hash. General patient and appointment responses omit address, emergency-contact, and appointment-reason fields to limit sensitive-data exposure.
+
+Example request:
+
+```json
+{
+  "doctorId": 12,
+  "appointmentDate": "2026-11-27",
+  "startTime": "10:30:00",
+  "reason": "Consultation"
+}
+```
+
+Illustrative response envelope (API endpoints are not implemented yet):
+
+```json
+{
+  "success": true,
+  "message": "Appointment retrieved",
+  "data": {
+    "id": 42,
+    "patientId": 7,
+    "doctorId": 12,
+    "appointmentDate": "2026-11-27",
+    "startTime": "10:30:00",
+    "endTime": "11:00:00",
+    "status": "BOOKED"
+  },
+  "timestamp": "2026-11-27T05:00:00Z"
+}
+```
+
 ## Repository Layer
 
 Spring Data JPA repository interfaces are in `com.smartcare.repository`. Each repository extends `JpaRepository`, which provides common persistence operations such as saving, deleting, finding by ID, paging, and sorting. Spring Data derives the additional queries from method names and the entity property paths; for example, `findByUser_Id` follows the entity's `user` relationship to its `id`. Methods returning `Page` accept a `Pageable` argument to limit and page potentially large results.
