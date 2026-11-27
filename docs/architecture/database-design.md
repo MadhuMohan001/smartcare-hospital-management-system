@@ -4,7 +4,7 @@
 
 MySQL is proposed as the primary data store for SmartCare. This document describes the initial logical design; schemas and migrations have not yet been implemented.
 
-The database must preserve relationships between users, roles, doctors, appointments, schedules, and queue entries. Critical operations should use transactions and constraints to prevent inconsistent or duplicate state.
+The database must preserve relationships between users, doctors, appointments, schedules, and queue entries. User roles are stored as a fixed enum on each user. Critical operations should use transactions and constraints to prevent inconsistent or duplicate state.
 
 ## Core Entity Relationship
 
@@ -12,7 +12,6 @@ The database must preserve relationships between users, roles, doctors, appointm
 erDiagram
     USER ||--o| PATIENT : has
     USER ||--o| DOCTOR : has
-    USER }o--o{ ROLE : assigned
     DEPARTMENT ||--o{ DOCTOR : employs
     DOCTOR ||--o{ DOCTOR_SCHEDULE : defines
     PATIENT ||--o{ APPOINTMENT : creates
@@ -25,12 +24,8 @@ erDiagram
         varchar email UK
         varchar password_hash
         varchar full_name
+        varchar role
         boolean enabled
-    }
-
-    ROLE {
-        bigint id PK
-        varchar name UK
     }
 
     PATIENT {
@@ -102,11 +97,7 @@ Stores authentication and common account information.
 - Password values are represented only by secure password hashes.
 - Account state may include enabled or locked flags.
 
-### `roles`
-
-Stores role names such as `PATIENT`, `DOCTOR`, and `ADMIN`.
-
-Roles must be assigned in a separate join table or managed with a JPA relationship. JWT authorities derive from server-side role data or signed role claims that are still verified by Spring Security.
+The `users.role` column stores one of the fixed `UserRole` values as a string: `ROLE_PATIENT`, `ROLE_DOCTOR`, or `ROLE_ADMIN`. Roles are not stored in a separate table or join table in the current implementation. Adding configurable roles later would require a schema and authorization-model change.
 
 ### `patients`
 

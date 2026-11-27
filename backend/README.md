@@ -124,3 +124,9 @@ Enums are stored as strings so database values remain readable and are not tied 
 - Hibernate schema generation remains `none` because no migrations have been established. Entity compilation and unit tests do not validate or create a MySQL schema.
 
 Hibernate SQL statements are logged at DEBUG level for development; bind-parameter logging is not enabled.
+
+## Repository Layer
+
+Spring Data JPA repository interfaces are in `com.smartcare.repository`. Each repository extends `JpaRepository`, which provides common persistence operations such as saving, deleting, finding by ID, paging, and sorting. Spring Data derives the additional queries from method names and the entity property paths; for example, `findByUser_Id` follows the entity's `user` relationship to its `id`. Methods returning `Page` accept a `Pageable` argument to limit and page potentially large results.
+
+Repositories provide data access only. They do not implement appointment booking, authorization, or concurrency rules; those belong in later service-layer work.
