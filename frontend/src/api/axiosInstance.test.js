@@ -36,6 +36,11 @@ describe("axiosInstance", () => {
     })).toBe("Email must be valid.");
   });
 
+  it("shows a clear message when the backend cannot be reached", () => {
+    expect(getApiErrorMessage({ code: "ERR_NETWORK" }))
+      .toBe("Could not reach SmartCare. Check your connection and try again.");
+  });
+
   it("clears the session after an unauthorized protected request", async () => {
     makeSession();
     await expect(axiosInstance.get("/protected", {

@@ -40,6 +40,8 @@ $env:DB_PASSWORD = (New-Object System.Net.NetworkCredential("", $securePassword)
 
 The database password is read without echoing it and is not stored in the repository. `DB_USERNAME` and `DB_PASSWORD` are required; there are no credential defaults.
 
+`FRONTEND_URL` optionally configures the exact allowed browser origins for REST CORS and the WebSocket handshake. It defaults to `http://localhost:5173`; configure a comma-separated list of exact origins for deployed environments. Wildcard origins and credentialed CORS are not supported.
+
 ## Build and Test
 
 From the repository root:
@@ -163,7 +165,7 @@ Example `ApiResponse` envelope:
 
 ## Spring Security and JWT Infrastructure
 
-The security configuration is stateless and uses bearer tokens. CSRF is disabled because requests authenticate with bearer tokens rather than browser-managed session cookies. `/api/health` and `/api/auth/**` are public; all other REST routes require authentication. `/ws` permits the HTTP handshake only; STOMP `CONNECT` requires a JWT in its native `Authorization` header, and the inbound interceptor authorizes every queue subscription. Role-based authorization is applied to patient, doctor, administrator, schedule, appointment, and queue operations. Department and doctor browsing endpoints still require a valid authenticated token. Swagger/OpenAPI route patterns are also permitted for development, although no documentation dependency is included yet.
+The security configuration is stateless and uses bearer tokens. CSRF is disabled because requests authenticate with bearer tokens rather than browser-managed session cookies. `/api/health` and `/api/auth/**` are public; all other REST routes require authentication. CORS is enabled for `/api/**` and `/ws`, using the exact origins configured by `FRONTEND_URL` (default `http://localhost:5173`). The comma-separated allow-list accepts only `GET`, `POST`, `PUT`, `DELETE`, and preflight `OPTIONS`, and only the `Accept`, `Authorization`, and `Content-Type` headers. Credentialed CORS and wildcard origins are disabled. `/ws` permits the HTTP handshake only; STOMP `CONNECT` requires a JWT in its native `Authorization` header, and the inbound interceptor authorizes every queue subscription. Role-based authorization is applied to patient, doctor, administrator, schedule, appointment, and queue operations. Department and doctor browsing endpoints still require a valid authenticated token. Swagger/OpenAPI route patterns are also permitted for development, although no documentation dependency is included yet.
 
 `JwtTokenService` signs HS256 access tokens with the user's email as the subject. It does not place roles in the token: the authentication filter loads the current `User` and role from the database for each request. The `User.active` field controls whether the account can be authenticated, and the existing `UserRole` values are preserved as `ROLE_*` authorities.
 
@@ -488,7 +490,7 @@ Allowed queue transitions are `WAITING → CALLED → IN_PROGRESS → COMPLETED`
 
 ### STOMP WebSocket
 
-The endpoint is `ws://localhost:8080/ws` (or `wss://` behind TLS). The HTTP handshake is permitted so a STOMP client can provide its token in the `CONNECT` frame; the STOMP `Authorization: Bearer YOUR_ACCESS_TOKEN` header is mandatory. The default WebSocket origin policy remains same-origin.
+The endpoint is `ws://localhost:8080/ws` (or `wss://` behind TLS). The HTTP handshake is permitted only from origins in `FRONTEND_URL`; the default is `http://localhost:5173`. Configure the production frontend origin through that environment variable. A STOMP client provides its token in the `CONNECT` frame; the STOMP `Authorization: Bearer YOUR_ACCESS_TOKEN` header is mandatory.
 
 - Patients may subscribe only to `/user/queue/my`; user destinations are bound to the authenticated email, never a client-supplied user ID.
 - Doctors may subscribe only to `/topic/queues/{theirDoctorId}`.

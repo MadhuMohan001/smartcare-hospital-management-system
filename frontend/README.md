@@ -58,6 +58,11 @@ payload, and attaches the session's JWT to protected requests. HTTP 401 clears
 the local session; HTTP 403 is shown as an authorization error without logging
 the user out.
 
+Configure the backend's `FRONTEND_URL` to the exact browser origin that serves
+this app (by default, `http://localhost:5173`). The backend applies this
+allow-list to API CORS and the `/ws` WebSocket handshake; use the same deployed
+frontend origin in the backend environment. Credentialed CORS is not used.
+
 Login and patient registration use the existing endpoints:
 
 - `POST /api/auth/login`
