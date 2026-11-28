@@ -1,6 +1,6 @@
 # SmartCare Backend
 
-The backend uses Java 21, Spring Boot 3, and Maven. It exposes an unauthenticated health endpoint and defines the initial hospital domain persistence model. REST APIs, authentication, and business workflows are not implemented.
+The backend uses Java 21, Spring Boot 3, and Maven. It exposes an unauthenticated health endpoint, defines the initial hospital domain persistence model, and includes Spring Security, JWT infrastructure, and patient registration/login APIs. Hospital business workflows are not implemented.
 
 ## Prerequisites
 
@@ -65,7 +65,7 @@ cd backend
 mvn spring-boot:run
 ```
 
-The application listens on port `8080` by default; override it with `SERVER_PORT` if needed. Startup fails if the configured MySQL server or credentials are unavailable. The connection-pool initialization timeout limits the initial connection attempt to five seconds; the startup exception includes the underlying connection or authentication cause.
+The application listens on port `8080` by default; override it with `SERVER_PORT` if needed. Startup requires `JWT_SECRET` and valid MySQL configuration. Missing or invalid JWT configuration fails startup with a safe configuration message. The connection-pool initialization timeout limits the initial database connection attempt to five seconds.
 
 ## Verify the Database and Health Endpoint
 
@@ -84,7 +84,7 @@ Expected response:
 }
 ```
 
-Only `/api/health` is permitted by the initial security configuration. Other routes remain denied.
+`/api/health`, `/api/auth/register`, and `/api/auth/login` are public. Other routes require authentication. Swagger/OpenAPI path patterns are permitted for development, but the documentation library/endpoints are not included yet.
 
 ## Hospital Domain Entities
 
@@ -101,7 +101,7 @@ Entities are in `com.smartcare.entity`; enums are in `com.smartcare.entity.enums
 | `QueueEntry` | Queue record; one-to-one with `Appointment`, many-to-one with `Patient` and `Doctor`. |
 | `Notification` | User notification; many-to-one with `User`. |
 
-Relationships are unidirectional and use lazy fetching where appropriate. No cascading operations are configured, so saving or deleting one entity will not implicitly save or delete related entities. Entities are persistence models only and must not be returned directly from REST endpoints; use DTOs when API work begins.
+Relationships are unidirectional and use lazy fetching where appropriate. No cascading operations are configured, so saving or deleting one entity will not implicitly save or delete related entities. Entities are persistence models only and must not be returned directly from REST endpoints; controllers map them to DTOs.
 
 ### Enums
 
@@ -116,7 +116,7 @@ Enums are stored as strings so database values remain readable and are not tied 
 
 - Tables use explicit plural snake-case names. MySQL identity columns generate `Long` IDs.
 - User email and department name are unique and non-null. Patient/doctor user links and queue-entry appointment links are one-to-one unique foreign keys.
-- Consultation fees use `DECIMAL(10,2)`. Password storage allows up to 255 characters for a future BCrypt hash; this model does not hash or authenticate passwords.
+- Consultation fees use `DECIMAL(10,2)`. Password storage allows up to 255 characters for a BCrypt hash; patient registration stores BCrypt-encoded passwords.
 - User and appointment creation/update timestamps and notification creation timestamps are populated in UTC by JPA lifecycle callbacks.
 - Doctor schedules have a unique constraint for the exact doctor, weekday, start-time, and end-time window. This prevents exact duplicates but not overlapping schedules.
 - Queue numbers are not globally unique. Enforcing uniqueness per doctor and appointment date requires the date to be part of a database constraint; because the requested queue fields do not include a queue date, this needs a later migration/design decision. Appointment double-booking and concurrent queue assignment also require transactional logic and database-level protection; entity constraints alone do not solve them.
@@ -129,7 +129,7 @@ Hibernate SQL statements are logged at DEBUG level for development; bind-paramet
 
 Request DTOs are in `com.smartcare.dto.request`, response DTOs are in `com.smartcare.dto.response`, and the existing health response remains in `com.smartcare.dto`. DTOs define API input/output contracts; entities represent persistence state. Controllers should validate requests and map to DTOs rather than accepting or returning JPA entities.
 
-Jakarta Validation constraints are declared on request record components. A future controller can trigger them with `@Valid`; validation failures can then be translated into API errors by the separately planned exception-handling layer. Appointment dates use `@FutureOrPresent`, allowing bookings for today. Password fields exist only on request DTOs; response DTOs do not contain a password or hash. General patient and appointment responses omit address, emergency-contact, and appointment-reason fields to limit sensitive-data exposure.
+Jakarta Validation constraints are declared on request record components. Controllers trigger them with `@Valid`; validation failures are translated into API errors by the global exception handler. Appointment dates use `@FutureOrPresent`, allowing bookings for today. Password fields exist only on request DTOs; response DTOs do not contain a password or hash. General patient and appointment responses omit address, emergency-contact, and appointment-reason fields to limit sensitive-data exposure.
 
 Example request:
 
@@ -142,7 +142,7 @@ Example request:
 }
 ```
 
-Illustrative response envelope (API endpoints are not implemented yet):
+Illustrative response envelope for future appointment APIs:
 
 ```json
 {
@@ -160,6 +160,116 @@ Illustrative response envelope (API endpoints are not implemented yet):
   "timestamp": "2026-11-27T05:00:00Z"
 }
 ```
+
+## Spring Security and JWT Infrastructure
+
+The security configuration is stateless and uses bearer tokens. CSRF is disabled because requests authenticate with bearer tokens rather than browser-managed session cookies. `/api/health` and `/api/auth/**` are public; all other routes require authentication. Swagger/OpenAPI route patterns are also permitted for development, although no documentation dependency is included yet. No role-based route restrictions are configured.
+
+`JwtTokenService` signs HS256 access tokens with the user's email as the subject. It does not place roles in the token: the authentication filter loads the current `User` and role from the database for each request. The `User.active` field controls whether the account can be authenticated, and the existing `UserRole` values are preserved as `ROLE_*` authorities.
+
+Set these variables before starting the application:
+
+- `JWT_SECRET` is required. It must be Base64 that decodes to at least 32 random bytes for HS256. Invalid or missing values fail application startup without printing the secret.
+- `JWT_EXPIRATION_MS` is optional and defaults to `86400000` (24 hours); it must be a positive number of milliseconds.
+
+Generate and set these values in Git Bash on Windows, then start the backend in that same shell:
+
+```bash
+export JWT_SECRET="$(openssl rand -base64 32)"
+export JWT_EXPIRATION_MS=86400000
+export DB_URL="jdbc:mysql://localhost:3306/smartcare_db"
+export DB_USERNAME="your-mysql-username"
+read -rsp "MySQL password: " DB_PASSWORD
+printf '\n'
+export DB_PASSWORD
+cd backend
+mvn spring-boot:run
+```
+
+The command generates a new secret in the current shell; do not print it, commit it, or put it in source control. Changing the signing secret invalidates previously issued tokens. Public registration creates patient accounts only; users cannot select their own role. Token invalidation/logout and refresh-token handling are not implemented and require a separate design.
+
+## Patient Registration and Login
+
+These authentication endpoints are public and use the standard `ApiResponse` success envelope.
+
+### Register a patient
+
+`POST /api/auth/register` returns `201 Created`.
+
+```json
+{
+  "fullName": "Taylor Patient",
+  "email": "taylor@example.com",
+  "password": "choose-a-strong-password",
+  "phoneNumber": "+1-555-0101"
+}
+```
+
+The response contains safe account fields only; the password and its stored hash are never returned:
+
+```json
+{
+  "success": true,
+  "message": "Registration successful.",
+  "data": {
+    "id": 1,
+    "fullName": "Taylor Patient",
+    "email": "taylor@example.com",
+    "phoneNumber": "+1-555-0101",
+    "role": "ROLE_PATIENT",
+    "active": true,
+    "createdAt": "2026-11-28T10:00:00",
+    "updatedAt": "2026-11-28T10:00:00"
+  },
+  "timestamp": "2026-11-28T10:00:00Z"
+}
+```
+
+Emails are trimmed and stored in lowercase. An existing email returns `409 Conflict`; invalid input returns `400 Bad Request`.
+
+### Log in
+
+`POST /api/auth/login` returns `200 OK`.
+
+```json
+{
+  "email": "taylor@example.com",
+  "password": "choose-a-strong-password"
+}
+```
+
+Successful login returns a signed access token and safe user details:
+
+```json
+{
+  "success": true,
+  "message": "Login successful.",
+  "data": {
+    "accessToken": "<signed-token>",
+    "tokenType": "Bearer",
+    "expiresInMs": 86400000,
+    "user": {
+      "id": 1,
+      "fullName": "Taylor Patient",
+      "email": "taylor@example.com",
+      "phoneNumber": "+1-555-0101",
+      "role": "ROLE_PATIENT",
+      "active": true,
+      "createdAt": "2026-11-28T10:00:00",
+      "updatedAt": "2026-11-28T10:00:00"
+    }
+  },
+  "timestamp": "2026-11-28T10:00:00Z"
+}
+```
+
+Invalid credentials and disabled accounts both return `401 Unauthorized` with the same generic message. For protected endpoints, set the Postman Authorization type to **Bearer Token** and paste the access token, or set this header manually:
+
+```http
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+To try the API in Postman, start the backend with the database and JWT environment variables above, send the registration request, then use the same email/password at the login URL. Copy `data.accessToken` from the login response and attach it as a bearer token when requesting any protected API route. The JWT secret must remain configured in the shell that runs the backend.
 
 ## Centralized Exception Handling
 

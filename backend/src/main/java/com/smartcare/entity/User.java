@@ -55,6 +55,13 @@ public class User {
     protected User() {
     }
 
+    public User(String fullName, String email, String password, String phoneNumber) {
+        this.fullName = fullName;
+        this.email = email;
+        this.password = password;
+        this.phoneNumber = phoneNumber;
+    }
+
     @PrePersist
     protected void onCreate() {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
