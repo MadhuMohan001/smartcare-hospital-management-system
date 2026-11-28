@@ -42,19 +42,22 @@ public class AppointmentService {
     private final DoctorRepository doctorRepository;
     private final DoctorScheduleRepository scheduleRepository;
     private final UserRepository userRepository;
+    private final QueueManagementService queueManagementService;
 
     public AppointmentService(
             AppointmentRepository appointmentRepository,
             PatientRepository patientRepository,
             DoctorRepository doctorRepository,
             DoctorScheduleRepository scheduleRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            QueueManagementService queueManagementService
     ) {
         this.appointmentRepository = appointmentRepository;
         this.patientRepository = patientRepository;
         this.doctorRepository = doctorRepository;
         this.scheduleRepository = scheduleRepository;
         this.userRepository = userRepository;
+        this.queueManagementService = queueManagementService;
     }
 
     @Transactional
@@ -211,6 +214,25 @@ public class AppointmentService {
         if (user.getRole() != UserRole.ROLE_ADMIN && user.getRole() != UserRole.ROLE_DOCTOR) {
             throw new AccessDeniedException("Doctor or administrator access is required.");
         }
+        Appointment snapshot = appointmentRepository.findById(appointmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Appointment not found."));
+        if (user.getRole() == UserRole.ROLE_DOCTOR && !isAssignedDoctor(user, snapshot)) {
+            throw new AccessDeniedException("You are not allowed to update this appointment.");
+        }
+        if (isQueueManagedTransition(snapshot.getStatus(), requestedStatus)) {
+            queueManagementService.transitionAppointmentStatus(
+                    appointmentId,
+                    requestedStatus,
+                    authentication
+            );
+            Appointment updated = appointmentRepository.findById(appointmentId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Appointment not found."));
+            return toResponse(updated);
+        }
+        if (requestedStatus == AppointmentStatus.CHECKED_IN) {
+            throw new BadRequestException("Use the queue check-in endpoint to check in an appointment.");
+        }
+
         Appointment appointment = appointmentRepository.findByIdForUpdate(appointmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Appointment not found."));
         if (user.getRole() == UserRole.ROLE_DOCTOR && !isAssignedDoctor(user, appointment)) {
@@ -289,13 +311,19 @@ public class AppointmentService {
             return false;
         }
         return switch (current) {
-            case BOOKED -> requested == AppointmentStatus.CHECKED_IN
-                    || requested == AppointmentStatus.CANCELLED
+            case BOOKED -> requested == AppointmentStatus.CANCELLED
                     || requested == AppointmentStatus.NO_SHOW;
-            case CHECKED_IN -> requested == AppointmentStatus.IN_PROGRESS;
-            case IN_PROGRESS -> requested == AppointmentStatus.COMPLETED;
-            case COMPLETED, CANCELLED, NO_SHOW -> false;
+            case CHECKED_IN, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW -> false;
         };
+    }
+
+    private static boolean isQueueManagedTransition(
+            AppointmentStatus current,
+            AppointmentStatus requested
+    ) {
+        return (current == AppointmentStatus.CHECKED_IN
+                && (requested == AppointmentStatus.IN_PROGRESS || requested == AppointmentStatus.CANCELLED))
+                || (current == AppointmentStatus.IN_PROGRESS && requested == AppointmentStatus.COMPLETED);
     }
 
     private static String normalizeText(String value) {

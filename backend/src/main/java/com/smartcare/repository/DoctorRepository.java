@@ -15,6 +15,8 @@ public interface DoctorRepository extends JpaRepository<Doctor, Long> {
 
     Optional<Doctor> findByUser_Id(Long userId);
 
+    Optional<Doctor> findByUser_Email(String email);
+
     Page<Doctor> findByDepartment_Id(Long departmentId, Pageable pageable);
 
     Page<Doctor> findByAvailableTrue(Pageable pageable);

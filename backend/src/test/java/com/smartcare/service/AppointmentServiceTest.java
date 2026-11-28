@@ -38,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -58,6 +59,9 @@ class AppointmentServiceTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private QueueManagementService queueManagementService;
 
     @InjectMocks
     private AppointmentService appointmentService;
@@ -211,6 +215,7 @@ class AppointmentServiceTest {
                 null
         );
         when(userRepository.findByEmail("doctor@example.com")).thenReturn(Optional.of(fixture.doctorUser()));
+        when(appointmentRepository.findById(9L)).thenReturn(Optional.of(appointment));
         when(appointmentRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(appointment));
 
         assertThrows(
@@ -220,6 +225,44 @@ class AppointmentServiceTest {
                         AppointmentStatus.COMPLETED,
                         authentication("doctor@example.com")
                 )
+        );
+    }
+
+    @Test
+    void checkedInAppointmentStatusChangesAreDelegatedToQueueWorkflow() {
+        Fixture fixture = fixture(UserRole.ROLE_DOCTOR);
+        Appointment appointment = new Appointment(
+                fixture.patient(),
+                fixture.doctor(),
+                fixture.date(),
+                LocalTime.of(10, 0),
+                LocalTime.of(10, 30),
+                AppointmentStatus.CHECKED_IN,
+                null
+        );
+        when(userRepository.findByEmail("doctor@example.com")).thenReturn(Optional.of(fixture.doctorUser()));
+        when(appointmentRepository.findById(9L)).thenReturn(Optional.of(appointment));
+        Authentication authentication = authentication("doctor@example.com");
+        doAnswer(invocation -> {
+            appointment.setStatus(AppointmentStatus.IN_PROGRESS);
+            return null;
+        }).when(queueManagementService).transitionAppointmentStatus(
+                9L,
+                AppointmentStatus.IN_PROGRESS,
+                authentication
+        );
+
+        AppointmentResponse response = appointmentService.updateStatus(
+                9L,
+                AppointmentStatus.IN_PROGRESS,
+                authentication
+        );
+
+        assertEquals(AppointmentStatus.IN_PROGRESS, response.status());
+        verify(queueManagementService).transitionAppointmentStatus(
+                9L,
+                AppointmentStatus.IN_PROGRESS,
+                authentication
         );
     }
 

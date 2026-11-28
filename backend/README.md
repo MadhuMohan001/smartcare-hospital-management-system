@@ -1,6 +1,6 @@
 # SmartCare Backend
 
-The backend uses Java 21, Spring Boot 3, and Maven. It provides patient registration/login, patient profiles, department and doctor management, weekly doctor schedules and available slots, appointment booking, and appointment status management. MySQL remains the persistence store, and the Hibernate schema mode is `none`; configure the required existing schema before running the application.
+The backend uses Java 21, Spring Boot 3, and Maven. It provides patient registration/login, patient profiles, department and doctor management, weekly doctor schedules and available slots, appointment booking/status management, and secure queue operations with STOMP WebSocket updates. MySQL remains the persistence store, and the Hibernate schema mode is `none`; apply the documented database migration before using queue APIs.
 
 ## Prerequisites
 
@@ -49,14 +49,14 @@ cd backend
 mvn clean verify
 ```
 
-The default test suite includes the health endpoint MVC test and does not require MySQL. To run the database connectivity integration test, first configure `DB_URL` (if needed), `DB_USERNAME`, and `DB_PASSWORD` as above, then opt in:
+The default test suite includes MVC, service, and security tests and does not require MySQL. To run database integration tests, apply the schema migration, configure `DB_URL` (if needed), `DB_USERNAME`, and `DB_PASSWORD` as above, then opt in:
 
 ```powershell
 $env:DB_INTEGRATION_TEST = "true"
 mvn -Dtest=DatabaseConnectivityTest test
 ```
 
-The integration test executes `SELECT 1` against the configured database. It is skipped unless `DB_INTEGRATION_TEST=true`.
+The database connectivity test executes `SELECT 1`; the queue concurrency test performs simultaneous same-doctor check-ins and verifies distinct permanent queue numbers. Both tests are skipped unless `DB_INTEGRATION_TEST=true`. The queue concurrency test additionally requires the Phase V migration below.
 
 ## Run the Application
 
@@ -119,7 +119,7 @@ Enums are stored as strings so database values remain readable and are not tied 
 - Consultation fees use `DECIMAL(10,2)`. Password storage allows up to 255 characters for a BCrypt hash; patient registration stores BCrypt-encoded passwords.
 - User and appointment creation/update timestamps and notification creation timestamps are populated in UTC by JPA lifecycle callbacks.
 - Doctor schedules have a unique constraint for the exact doctor, weekday, start-time, and end-time window. The schedule service also rejects overlapping windows.
-- Queue numbers are not globally unique. Enforcing uniqueness per doctor and appointment date requires the date to be part of a database constraint; because the requested queue fields do not include a queue date, this needs a later migration/design decision. Appointment booking uses transactional pessimistic locks on the doctor and patient, and rechecks schedules/conflicts before saving. Direct database writes bypass these service safeguards.
+- Queue numbers are unique per doctor and appointment date. They are permanent and are not reused after a queue entry is cancelled or completed. Active position is calculated at read time from emergency priority, check-in time, and queue number. Queue-number allocation locks the doctor row and is backed by a unique database constraint; direct database writes do not follow the service lock protocol.
 - `User.role` is an enum as requested here. The architecture document describes a possible separate role table; that more configurable model is not implemented in this initial entity task.
 - Hibernate schema generation remains `none` because no migrations have been established. Entity compilation and unit tests do not validate or create a MySQL schema.
 
@@ -163,7 +163,7 @@ Example `ApiResponse` envelope:
 
 ## Spring Security and JWT Infrastructure
 
-The security configuration is stateless and uses bearer tokens. CSRF is disabled because requests authenticate with bearer tokens rather than browser-managed session cookies. `/api/health` and `/api/auth/**` are public; all other routes require authentication. Role-based authorization is applied to patient, doctor, administrator, schedule, and appointment-management operations. Department and doctor browsing endpoints still require a valid authenticated token. Swagger/OpenAPI route patterns are also permitted for development, although no documentation dependency is included yet.
+The security configuration is stateless and uses bearer tokens. CSRF is disabled because requests authenticate with bearer tokens rather than browser-managed session cookies. `/api/health` and `/api/auth/**` are public; all other REST routes require authentication. `/ws` permits the HTTP handshake only; STOMP `CONNECT` requires a JWT in its native `Authorization` header, and the inbound interceptor authorizes every queue subscription. Role-based authorization is applied to patient, doctor, administrator, schedule, appointment, and queue operations. Department and doctor browsing endpoints still require a valid authenticated token. Swagger/OpenAPI route patterns are also permitted for development, although no documentation dependency is included yet.
 
 `JwtTokenService` signs HS256 access tokens with the user's email as the subject. It does not place roles in the token: the authentication filter loads the current `User` and role from the database for each request. The `User.active` field controls whether the account can be authenticated, and the existing `UserRole` values are preserved as `ROLE_*` authorities.
 
@@ -409,7 +409,7 @@ Booking request:
 }
 ```
 
-The service checks the active doctor, department, schedule, slot grid, patient/doctor conflicts, and future date/time before saving. Concurrent bookings for the same doctor or patient are serialized with database row locks. Cancelled appointments no longer reserve a slot. Status transitions are `BOOKED` to `CHECKED_IN`, `CANCELLED`, or `NO_SHOW`; `CHECKED_IN` to `IN_PROGRESS`; and `IN_PROGRESS` to `COMPLETED`. A booking cannot be marked `NO_SHOW` before its start time. Cancellation reasons and queue management are not implemented.
+The service checks the active doctor, department, schedule, slot grid, patient/doctor conflicts, and future date/time before saving. Concurrent bookings for the same doctor or patient are serialized with database row locks. Cancelled appointments no longer reserve a slot. A patient check-in creates the queue entry and changes `BOOKED` to `CHECKED_IN` atomically. Queue operations drive later transitions to `IN_PROGRESS`, `COMPLETED`, or `CANCELLED`; the appointment status endpoint delegates those transitions through the queue workflow. A booking cannot be marked `NO_SHOW` before its start time. Cancellation reasons are not persisted.
 
 Example appointment response data:
 
@@ -433,8 +433,96 @@ To try these flows in Postman, register and log in as a patient, then add the lo
 Authorization: Bearer YOUR_ACCESS_TOKEN
 ```
 
+## Queue Management and Real-Time Updates
+
+Queue dates use the appointment date in UTC. Patients can check in only for their own `BOOKED` appointment, and only on that UTC calendar date; the check-in timestamp is recorded in UTC. The check-in endpoint does not accept a patient ID, doctor ID, queue number, or priority from the client.
+
+| Method and path | Access | Behavior |
+|---|---|---|
+| `POST /api/queue/check-in` | Patient | Atomically changes an eligible appointment to `CHECKED_IN`, creates its `WAITING` entry, and returns `201`. |
+| `GET /api/queue/my?date=YYYY-MM-DD` | Patient | List only the caller's queue entries for the date (defaults to today UTC); terminal entries are included with a null position. |
+| `GET /api/queue/{doctorId}?date=YYYY-MM-DD` | Owning doctor or admin | View that doctor's active queue. Admin access is read-only and the response contains no patient or appointment identifiers. |
+| `GET /api/queue/{doctorId}/position?date=YYYY-MM-DD` | Patient | Return the caller's own active entry or entries for that doctor/date. |
+| `GET /api/queue/{doctorId}/next?date=YYYY-MM-DD` | Owning doctor or admin | Preview the highest-priority waiting entry without changing its state. |
+| `POST /api/queue/{doctorId}/call-next` | Owning doctor | Atomically call the next waiting patient in today's UTC queue. |
+| `PUT /api/queue/{queueEntryId}/call` | Owning doctor | Call a specific waiting entry. |
+| `PUT /api/queue/{queueEntryId}/start` | Owning doctor | Start a called consultation and update the appointment to `IN_PROGRESS`. |
+| `PUT /api/queue/{queueEntryId}/complete` | Owning doctor | Complete an in-progress entry and its appointment. |
+| `PUT /api/queue/{queueEntryId}/cancel` | Owning patient or owning doctor | Patients may cancel their own waiting entries; doctors may cancel waiting or called entries. |
+| `PUT /api/queue/{queueEntryId}/priority` | Owning doctor | Set priority to `0` (normal) or `1` (emergency) while the entry is waiting. The change is audited. |
+
+Check-in body:
+
+```json
+{
+  "appointmentId": 42
+}
+```
+
+Safe queue response:
+
+```json
+{
+  "success": true,
+  "message": "Appointment checked in.",
+  "data": {
+    "id": 88,
+    "doctorId": 12,
+    "queueDate": "2027-01-15",
+    "queueNumber": 1,
+    "status": "WAITING",
+    "priority": 0,
+    "position": 1,
+    "checkedInAt": "2027-01-15T09:10:00",
+    "calledAt": null,
+    "startedAt": null,
+    "completedAt": null
+  },
+  "timestamp": "2027-01-15T09:10:00Z"
+}
+```
+
+Queue numbers start at 1 for each doctor/date and remain permanent; cancelled and completed entries do not cause numbers to be reused. Position is a one-based, dynamic rank across `WAITING`, `CALLED`, and `IN_PROGRESS` entries, ordered by priority descending, then check-in time, then permanent queue number. Completed and cancelled entries have no active position. Emergency priority is assigned only by the owning doctor and the audit table stores the old/new priority, user, and UTC change time. Admins may monitor queues but cannot call patients or change priority. No AI or automatic clinical triage is involved.
+
+Allowed queue transitions are `WAITING → CALLED → IN_PROGRESS → COMPLETED`. A patient may cancel only their own waiting entry; the owning doctor may cancel a waiting or called entry. These changes and their appointment status updates occur in one transaction. Estimated wait time is deferred because the application has no verified historical duration data.
+
+### STOMP WebSocket
+
+The endpoint is `ws://localhost:8080/ws` (or `wss://` behind TLS). The HTTP handshake is permitted so a STOMP client can provide its token in the `CONNECT` frame; the STOMP `Authorization: Bearer YOUR_ACCESS_TOKEN` header is mandatory. The default WebSocket origin policy remains same-origin.
+
+- Patients may subscribe only to `/user/queue/my`; user destinations are bound to the authenticated email, never a client-supplied user ID.
+- Doctors may subscribe only to `/topic/queues/{theirDoctorId}`.
+- Admins may subscribe to `/topic/queues/{doctorId}` for monitoring. Queue messages are sanitized and contain no patient identifiers or appointment details.
+- Client `SEND` frames are rejected. REST endpoints are the only queue mutation path.
+- Updates are published after transaction commit to the patient's user destination and the doctor's queue topic. The built-in simple broker is in-memory and is intended for a single application instance.
+
+Example STOMP `CONNECT` header:
+
+```text
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+### Apply the Phase V database migration
+
+Back up the database first. From the repository root, open the MySQL client for `smartcare_db` and run the migration:
+
+```sql
+SOURCE database/migrations/V5__queue_management.sql;
+```
+
+The script backfills `queue_date` from each related appointment date, adds `started_at`, the unique doctor/date/queue-number constraint, queue indexes, and the priority audit table. Review the duplicate-number query emitted by the script before the unique constraint is applied; resolve any pre-existing duplicate numbers while preserving their intended order. The existing one-to-one `appointment_id` mapping remains unique. The migration is manual because no migration framework is configured; `ddl-auto` remains `none`.
+
+To run MySQL-specific verification after migration and environment setup:
+
+```powershell
+$env:DB_INTEGRATION_TEST = "true"
+mvn clean test
+```
+
+The queue integration test checks concurrent numbering against the configured MySQL database. Do not treat it as executed unless it runs without being skipped. Unit tests alone do not prove MySQL locking behavior.
+
 ## Repository Layer
 
 Spring Data JPA repository interfaces are in `com.smartcare.repository`. Each repository extends `JpaRepository`, which provides common persistence operations such as saving, deleting, finding by ID, paging, and sorting. Spring Data derives the additional queries from method names and the entity property paths; for example, `findByUser_Id` follows the entity's `user` relationship to its `id`. Methods returning `Page` accept a `Pageable` argument to limit and page potentially large results.
 
-Business rules and role/ownership checks live in the service and controller layers; repositories provide ordinary queries plus the locking reads used during schedule changes and appointment booking. Hibernate schema generation remains disabled, so the existing MySQL schema must include the entity mappings used by these APIs. No schema migration was added as part of these workflows.
+Business rules and role/ownership checks live in the service and controller layers; repositories provide ordinary queries plus the locking reads used during schedule changes, appointment booking, and queue mutations. Hibernate schema generation remains disabled; apply the queue migration above before using the new queue fields and audit table.

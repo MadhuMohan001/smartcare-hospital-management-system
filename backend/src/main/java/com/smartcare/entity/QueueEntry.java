@@ -8,16 +8,35 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
+import jakarta.persistence.Index;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "queue_entries")
+@Table(
+        name = "queue_entries",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_queue_entries_doctor_date_number",
+                columnNames = {"doctor_id", "queue_date", "queue_number"}
+        ),
+        indexes = {
+                @Index(
+                        name = "idx_queue_entries_doctor_date_status",
+                        columnList = "doctor_id, queue_date, status, priority, checked_in_at"
+                ),
+                @Index(
+                        name = "idx_queue_entries_patient_date",
+                        columnList = "patient_id, queue_date"
+                )
+        }
+)
 public class QueueEntry {
 
     @Id
@@ -39,6 +58,9 @@ public class QueueEntry {
     @Column(name = "queue_number", nullable = false)
     private Integer queueNumber;
 
+    @Column(name = "queue_date", nullable = false)
+    private LocalDate queueDate;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private QueueEntryStatus status;
@@ -52,10 +74,31 @@ public class QueueEntry {
     @Column(name = "called_at")
     private LocalDateTime calledAt;
 
+    @Column(name = "started_at")
+    private LocalDateTime startedAt;
+
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
     protected QueueEntry() {
+    }
+
+    public QueueEntry(
+            Appointment appointment,
+            Patient patient,
+            Doctor doctor,
+            LocalDate queueDate,
+            Integer queueNumber,
+            LocalDateTime checkedInAt
+    ) {
+        this.appointment = appointment;
+        this.patient = patient;
+        this.doctor = doctor;
+        this.queueDate = queueDate;
+        this.queueNumber = queueNumber;
+        this.status = QueueEntryStatus.WAITING;
+        this.priority = 0;
+        this.checkedInAt = checkedInAt;
     }
 
     public Long getId() {
@@ -94,6 +137,14 @@ public class QueueEntry {
         this.queueNumber = queueNumber;
     }
 
+    public LocalDate getQueueDate() {
+        return queueDate;
+    }
+
+    public void setQueueDate(LocalDate queueDate) {
+        this.queueDate = queueDate;
+    }
+
     public QueueEntryStatus getStatus() {
         return status;
     }
@@ -124,6 +175,14 @@ public class QueueEntry {
 
     public void setCalledAt(LocalDateTime calledAt) {
         this.calledAt = calledAt;
+    }
+
+    public LocalDateTime getStartedAt() {
+        return startedAt;
+    }
+
+    public void setStartedAt(LocalDateTime startedAt) {
+        this.startedAt = startedAt;
     }
 
     public LocalDateTime getCompletedAt() {

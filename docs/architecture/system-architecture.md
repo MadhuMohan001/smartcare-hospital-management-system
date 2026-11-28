@@ -201,18 +201,19 @@ flowchart TD
     WS --> D
 ```
 
-The queue is planned to use persisted queue entries rather than WebSocket state alone. WebSocket updates are notifications; MySQL remains the source of truth. The initial queue rules will be documented before implementation. AI-based dynamic ordering is not required and will remain optional.
+Queue entries are persisted against appointments and are created atomically on patient check-in. Queue numbers are permanent per doctor and UTC appointment date; active position is recalculated from emergency priority, check-in time, and queue number. WebSocket messages are sanitized notifications sent after commit; MySQL remains the source of truth. Emergency priority is assigned by the patient's doctor only and is not determined by AI.
 
 ## WebSocket Communication
 
-The Spring Boot application may expose a WebSocket endpoint using STOMP as a separate real-time transport.
+The Spring Boot application exposes `/ws` using STOMP as a real-time transport.
 
-- Typical logical destinations include queue updates and appointment status updates.
-- WebSocket connections authenticate and authorize against the application security model.
+- The STOMP `CONNECT` frame must carry the existing JWT in the native `Authorization` header.
+- Patients may subscribe only to `/user/queue/my`; doctors may subscribe only to `/topic/queues/{theirDoctorId}`. Admins may monitor doctor queue topics with sanitized messages.
+- Inbound subscriptions are authorized server-side; client `SEND` frames cannot mutate queues.
 - REST endpoints perform mutations and create audit or domain events.
-- A WebSocket service broadcasts the resulting state change.
+- A transaction-bound listener publishes the resulting state only after database commit.
 - Clients resynchronize with REST endpoints after reconnecting or if an update is missed.
-- Deployment or horizontal scaling may require an external message broker later.
+- The current simple broker is in-memory and suited to a single application instance; horizontal scaling may require an external message broker later.
 
 ## Optional Python AI Microservice
 
