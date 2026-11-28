@@ -7,6 +7,7 @@ import com.smartcare.entity.Department;
 import com.smartcare.entity.Doctor;
 import com.smartcare.entity.Patient;
 import com.smartcare.entity.QueueEntry;
+import com.smartcare.entity.QueuePriorityAudit;
 import com.smartcare.entity.User;
 import com.smartcare.entity.enums.AppointmentStatus;
 import com.smartcare.entity.enums.QueueEntryStatus;
@@ -22,6 +23,7 @@ import com.smartcare.repository.QueuePriorityAuditRepository;
 import com.smartcare.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -38,7 +40,10 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -289,6 +294,26 @@ class QueueManagementServiceTest {
     }
 
     @Test
+    void preventsCallingAnAlreadyCalledQueueEntryAgain() {
+        Fixture fixture = fixture();
+        fixture.appointment().setStatus(AppointmentStatus.CHECKED_IN);
+        QueueEntry entry = queueEntry(101L, fixture, 1, QueueEntryStatus.CALLED, 0, 1);
+        when(userRepository.findByEmail("doctor@example.com")).thenReturn(Optional.of(fixture.doctorUser()));
+        when(queueEntryRepository.findById(101L)).thenReturn(Optional.of(entry));
+        when(doctorRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(fixture.doctor()));
+        when(appointmentRepository.findByIdForUpdate(30L)).thenReturn(Optional.of(fixture.appointment()));
+        when(queueEntryRepository.findByIdForUpdate(101L)).thenReturn(Optional.of(entry));
+
+        assertThrows(
+                BadRequestException.class,
+                () -> queueService.call(101L, authentication("doctor@example.com"))
+        );
+
+        verify(queueEntryRepository, never()).save(any(QueueEntry.class));
+        verify(eventPublisher, never()).publishEvent(any(QueueUpdateEvent.class));
+    }
+
+    @Test
     void consultationTransitionsSynchronizeQueueAndAppointment() {
         Fixture fixture = fixture();
         fixture.appointment().setStatus(AppointmentStatus.CHECKED_IN);
@@ -327,6 +352,7 @@ class QueueManagementServiceTest {
         when(queueEntryRepository.save(entry)).thenReturn(entry);
         when(queueEntryRepository.findActiveQueueForUpdate(20L, fixture.today(), ACTIVE_STATUSES))
                 .thenReturn(List.of(entry));
+        LocalDateTime auditStartedAt = LocalDateTime.now(ZoneOffset.UTC);
 
         QueueEntryResponse response = queueService.updatePriority(
                 101L,
@@ -335,7 +361,16 @@ class QueueManagementServiceTest {
         );
 
         assertEquals(1, response.priority());
-        verify(priorityAuditRepository).save(any());
+        ArgumentCaptor<QueuePriorityAudit> auditCaptor = ArgumentCaptor.forClass(QueuePriorityAudit.class);
+        verify(priorityAuditRepository).save(auditCaptor.capture());
+        QueuePriorityAudit audit = auditCaptor.getValue();
+        assertSame(entry, audit.getQueueEntry());
+        assertEquals(0, audit.getPreviousPriority());
+        assertEquals(1, audit.getNewPriority());
+        assertSame(fixture.doctorUser(), audit.getChangedBy());
+        assertNotNull(audit.getChangedAt());
+        assertFalse(audit.getChangedAt().isBefore(auditStartedAt));
+        assertFalse(audit.getChangedAt().isAfter(LocalDateTime.now(ZoneOffset.UTC)));
 
         User otherDoctorUser = user(99L, "other-doctor@example.com", UserRole.ROLE_DOCTOR);
         when(userRepository.findByEmail("other-doctor@example.com")).thenReturn(Optional.of(otherDoctorUser));

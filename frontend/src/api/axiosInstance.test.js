@@ -52,4 +52,18 @@ describe("axiosInstance", () => {
 
     expect(sessionStorage.getItem("smartcare.session")).toBeNull();
   });
+
+  it("keeps the session after a forbidden request", async () => {
+    makeSession();
+    const storedSession = sessionStorage.getItem("smartcare.session");
+
+    await expect(axiosInstance.get("/admin-only", {
+      adapter: (config) => Promise.reject({
+        config,
+        response: { status: 403, data: { message: "Forbidden" } },
+      }),
+    })).rejects.toMatchObject({ response: { status: 403 } });
+
+    expect(sessionStorage.getItem("smartcare.session")).toBe(storedSession);
+  });
 });

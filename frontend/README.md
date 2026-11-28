@@ -48,8 +48,14 @@ npm test
 npm run build
 ```
 
-The tests use Vitest, jsdom, and React Testing Library with mocked API calls.
-They do not verify connectivity to a live backend or WebSocket server.
+The tests use Vitest, jsdom, and React Testing Library with mocked API and
+WebSocket boundaries. They cover authentication/session handling, protected
+and role-based routes, patient doctor/profile/appointment flows, doctor
+appointments and queue actions, admin dashboard/department/doctor/patient
+pages, and API error states. The latest run passed 31 tests across 19 files.
+The production build is checked separately with `npm run build`. These tests do
+not verify connectivity to a live backend, MySQL, or WebSocket server. No
+coverage percentage is claimed because no coverage report is configured.
 
 ## Backend connection and authentication
 

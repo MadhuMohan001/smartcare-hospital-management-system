@@ -48,17 +48,35 @@ From the repository root:
 
 ```powershell
 cd backend
+mvn clean test
+# Optional full Maven lifecycle verification:
 mvn clean verify
 ```
 
-The default test suite includes MVC, service, and security tests and does not require MySQL. To run database integration tests, apply the schema migration, configure `DB_URL` (if needed), `DB_USERNAME`, and `DB_PASSWORD` as above, then opt in:
+The default test suite includes MVC, service, security, DTO-validation, and
+WebSocket authorization tests and does not require MySQL. Its service coverage
+includes authentication, patients, doctors, schedules, departments,
+appointments, and queue lifecycle rules. The latest local `mvn clean test` run
+completed 100 tests: 97 passed and the three opt-in database tests were skipped.
+No coverage plugin/report is configured, so no percentage is reported.
+
+To run database integration tests, use a dedicated test database with the
+application schema provisioned, apply the queue migration, configure `DB_URL`
+(if needed), `DB_USERNAME`, and `DB_PASSWORD` as above, then opt in:
 
 ```powershell
 $env:DB_INTEGRATION_TEST = "true"
-mvn -Dtest=DatabaseConnectivityTest test
+mvn clean test
 ```
 
-The database connectivity test executes `SELECT 1`; the queue concurrency test performs simultaneous same-doctor check-ins and verifies distinct permanent queue numbers. Both tests are skipped unless `DB_INTEGRATION_TEST=true`. The queue concurrency test additionally requires the Phase V migration below.
+This runs all three MySQL-gated tests: `DatabaseConnectivityTest` executes
+`SELECT 1`; `QueueConcurrencyIntegrationTest` checks simultaneous check-ins
+receive distinct queue numbers; and `AppointmentConcurrencyIntegrationTest`
+checks simultaneous requests for one doctor/time slot persist only one
+appointment. They are skipped unless `DB_INTEGRATION_TEST=true`. The two
+concurrency tests require the Phase V migration. Do not enable this flag against
+production or an unknown database. Mocked service tests do not establish real
+database locking or concurrency guarantees.
 
 ## Run the Application
 
@@ -521,7 +539,10 @@ $env:DB_INTEGRATION_TEST = "true"
 mvn clean test
 ```
 
-The queue integration test checks concurrent numbering against the configured MySQL database. Do not treat it as executed unless it runs without being skipped. Unit tests alone do not prove MySQL locking behavior.
+The appointment and queue integration tests check concurrent booking and queue
+numbering against the configured MySQL database. Do not treat them as executed
+unless they run without being skipped. Unit tests alone do not prove MySQL
+locking behavior.
 
 ## Repository Layer
 

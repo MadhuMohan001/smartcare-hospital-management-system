@@ -48,4 +48,24 @@ describe("useQueueUpdates", () => {
     unmount();
     expect(client.deactivate).toHaveBeenCalledOnce();
   });
+
+  it("reports reconnecting and broker-error states", () => {
+    const { result } = renderHook(() => useQueueUpdates("/user/queue/my", vi.fn()));
+    const [client] = mocks.clients;
+
+    act(() => client.onWebSocketClose());
+    expect(result.current).toBe("reconnecting");
+
+    act(() => client.onStompError());
+    expect(result.current).toBe("error");
+  });
+
+  it("stays disconnected and does not create a client without a token", () => {
+    useAuth.mockReturnValue({ accessToken: null });
+
+    const { result } = renderHook(() => useQueueUpdates("/user/queue/my", vi.fn()));
+
+    expect(result.current).toBe("disconnected");
+    expect(mocks.clients).toHaveLength(0);
+  });
 });

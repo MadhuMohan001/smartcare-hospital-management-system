@@ -40,6 +40,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -154,6 +155,28 @@ class AppointmentServiceTest {
     }
 
     @Test
+    void rejectsBookingOverlappingThePatientsExistingAppointment() {
+        Fixture fixture = fixture(UserRole.ROLE_PATIENT);
+        stubsBooking(fixture);
+        when(appointmentRepository.findConflictingAppointmentsForUpdate(
+                5L, fixture.date(), AppointmentStatus.CANCELLED, LocalTime.of(10, 0), LocalTime.of(10, 30)
+        )).thenReturn(List.of());
+        when(appointmentRepository.findPatientConflictsForUpdate(
+                10L, fixture.date(), AppointmentStatus.CANCELLED, LocalTime.of(10, 0), LocalTime.of(10, 30)
+        )).thenReturn(List.of(mock(Appointment.class)));
+
+        assertThrows(
+                DuplicateResourceException.class,
+                () -> appointmentService.bookAppointment(
+                        new AppointmentRequest(5L, fixture.date(), LocalTime.of(10, 0), null),
+                        authentication("patient@example.com")
+                )
+        );
+
+        verify(appointmentRepository, never()).save(any(Appointment.class));
+    }
+
+    @Test
     void patientCanCancelOnlyTheirOwnBookedAppointment() {
         Fixture fixture = fixture(UserRole.ROLE_PATIENT);
         Appointment appointment = new Appointment(
@@ -199,6 +222,29 @@ class AppointmentServiceTest {
         assertThrows(
                 AccessDeniedException.class,
                 () -> appointmentService.cancelOwnAppointment(9L, authentication("patient@example.com"))
+        );
+    }
+
+    @Test
+    void preventsPatientsFromReadingAnotherPatientsAppointment() {
+        Fixture fixture = fixture(UserRole.ROLE_PATIENT);
+        User otherUser = user(44L, "other@example.com", "Other Patient", UserRole.ROLE_PATIENT);
+        Patient otherPatient = new Patient(otherUser);
+        Appointment appointment = new Appointment(
+                otherPatient,
+                fixture.doctor(),
+                fixture.date(),
+                LocalTime.of(10, 0),
+                LocalTime.of(10, 30),
+                AppointmentStatus.BOOKED,
+                null
+        );
+        when(userRepository.findByEmail("patient@example.com")).thenReturn(Optional.of(fixture.patientUser()));
+        when(appointmentRepository.findById(9L)).thenReturn(Optional.of(appointment));
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> appointmentService.getAppointment(9L, authentication("patient@example.com"))
         );
     }
 

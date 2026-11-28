@@ -148,6 +148,25 @@ class QueueWebSocketAuthorizationInterceptorTest {
         );
     }
 
+    @Test
+    void rejectsDisabledAccountsDuringConnect() {
+        UserDetails disabledUser = org.springframework.security.core.userdetails.User
+                .withUsername("inactive@example.com")
+                .password("not-used-by-websocket")
+                .authorities("ROLE_PATIENT")
+                .disabled(true)
+                .build();
+        when(jwtTokenService.extractSubject("disabled-token")).thenReturn(Optional.of("inactive@example.com"));
+        when(userDetailsService.loadUserByUsername("inactive@example.com")).thenReturn(disabledUser);
+        Message<byte[]> connect = frame(StompCommand.CONNECT, accessor ->
+                accessor.addNativeHeader("Authorization", "Bearer disabled-token"));
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> interceptor.preSend(connect, mock(MessageChannel.class))
+        );
+    }
+
     private static Message<byte[]> frame(
             StompCommand command,
             Consumer<StompHeaderAccessor> configure

@@ -6,17 +6,21 @@ import { saveSession } from "../utils/session";
 import ProtectedRoute from "./ProtectedRoute";
 import RoleBasedRoute from "./RoleBasedRoute";
 
-function renderRoutes() {
+function renderRoutes(initialEntry = "/patient-only") {
   return render(
-    <MemoryRouter initialEntries={["/patient-only"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<p>Login screen</p>} />
           <Route path="/patient/dashboard" element={<p>Patient home</p>} />
           <Route path="/doctor/dashboard" element={<p>Doctor home</p>} />
+          <Route path="/admin/dashboard" element={<p>Admin home</p>} />
           <Route element={<ProtectedRoute />}>
             <Route element={<RoleBasedRoute roles={["ROLE_PATIENT"]} />}>
               <Route path="/patient-only" element={<p>Patient-only screen</p>} />
+            </Route>
+            <Route element={<RoleBasedRoute roles={["ROLE_ADMIN"]} />}>
+              <Route path="/admin-only" element={<p>Admin-only screen</p>} />
             </Route>
           </Route>
         </Routes>
@@ -49,5 +53,11 @@ describe("route protection", () => {
     makeSession("ROLE_PATIENT");
     renderRoutes();
     expect(screen.getByText("Patient-only screen")).toBeInTheDocument();
+  });
+
+  it("allows an administrator to access administrator-only routes", () => {
+    makeSession("ROLE_ADMIN");
+    renderRoutes("/admin-only");
+    expect(screen.getByText("Admin-only screen")).toBeInTheDocument();
   });
 });

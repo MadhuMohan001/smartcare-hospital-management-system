@@ -35,6 +35,18 @@ describe("authentication forms", () => {
     }));
   });
 
+  it("shows a safe message when login is rejected", async () => {
+    login.mockRejectedValue({
+      response: { data: { message: "Invalid email or password." } },
+    });
+    render(<MemoryRouter><LoginPage /></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "patient@example.com" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByText("Invalid email or password.")).toBeInTheDocument();
+  });
+
   it("requires patient registration fields and offers no role selection", async () => {
     register.mockResolvedValue({ id: 2 });
     render(<MemoryRouter><RegisterPage /></MemoryRouter>);
