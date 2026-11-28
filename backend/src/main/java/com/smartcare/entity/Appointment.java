@@ -61,6 +61,24 @@ public class Appointment {
     protected Appointment() {
     }
 
+    public Appointment(
+            Patient patient,
+            Doctor doctor,
+            LocalDate appointmentDate,
+            LocalTime startTime,
+            LocalTime endTime,
+            AppointmentStatus status,
+            String reason
+    ) {
+        this.patient = patient;
+        this.doctor = doctor;
+        this.appointmentDate = appointmentDate;
+        this.startTime = startTime;
+        this.endTime = endTime;
+        this.status = status;
+        this.reason = reason;
+    }
+
     @PrePersist
     protected void onCreate() {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);

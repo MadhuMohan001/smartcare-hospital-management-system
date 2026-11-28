@@ -53,6 +53,20 @@ public class DoctorSchedule {
     protected DoctorSchedule() {
     }
 
+    public DoctorSchedule(
+            Doctor doctor,
+            DayOfWeek dayOfWeek,
+            LocalTime startTime,
+            LocalTime endTime,
+            Integer slotDurationMinutes
+    ) {
+        this.doctor = doctor;
+        this.dayOfWeek = dayOfWeek;
+        this.startTime = startTime;
+        this.endTime = endTime;
+        this.slotDurationMinutes = slotDurationMinutes;
+    }
+
     public Long getId() {
         return id;
     }

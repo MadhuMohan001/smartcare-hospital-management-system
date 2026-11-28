@@ -7,6 +7,8 @@ import com.smartcare.dto.response.UserResponse;
 import com.smartcare.entity.User;
 import com.smartcare.entity.enums.UserRole;
 import com.smartcare.exception.DuplicateResourceException;
+import com.smartcare.entity.Patient;
+import com.smartcare.repository.PatientRepository;
 import com.smartcare.repository.UserRepository;
 import com.smartcare.security.JwtTokenService;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,9 @@ class AuthenticationServiceTest {
     private UserRepository userRepository;
 
     @Mock
+    private PatientRepository patientRepository;
+
+    @Mock
     private PasswordEncoder passwordEncoder;
 
     @Mock
@@ -61,6 +66,7 @@ class AuthenticationServiceTest {
                 bcryptPasswordEncoder.encode(invocation.getArgument(0))
         );
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(patientRepository.save(any(Patient.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         UserResponse response = authenticationService.register(
                 new UserRegistrationRequest("Patient One", " Patient@Example.com ", rawPassword, "555-0101")
@@ -68,6 +74,7 @@ class AuthenticationServiceTest {
 
         ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
         verify(userRepository).save(userCaptor.capture());
+        verify(patientRepository).save(any(Patient.class));
         User savedUser = userCaptor.getValue();
         assertEquals("patient@example.com", savedUser.getEmail());
         assertNotEquals(rawPassword, savedUser.getPassword());

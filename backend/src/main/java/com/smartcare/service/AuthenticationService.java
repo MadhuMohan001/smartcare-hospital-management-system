@@ -4,10 +4,12 @@ import com.smartcare.dto.request.LoginRequest;
 import com.smartcare.dto.request.UserRegistrationRequest;
 import com.smartcare.dto.response.AuthenticationResponse;
 import com.smartcare.dto.response.UserResponse;
+import com.smartcare.entity.Patient;
 import com.smartcare.entity.User;
 import com.smartcare.entity.enums.UserRole;
 import com.smartcare.exception.DuplicateResourceException;
 import com.smartcare.repository.UserRepository;
+import com.smartcare.repository.PatientRepository;
 import com.smartcare.security.JwtTokenService;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -26,17 +28,20 @@ public class AuthenticationService {
     private static final String INVALID_CREDENTIALS_MESSAGE = "Invalid email or password.";
 
     private final UserRepository userRepository;
+    private final PatientRepository patientRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
     private final JwtTokenService jwtTokenService;
 
     public AuthenticationService(
             UserRepository userRepository,
+            PatientRepository patientRepository,
             PasswordEncoder passwordEncoder,
             AuthenticationManager authenticationManager,
             JwtTokenService jwtTokenService
     ) {
         this.userRepository = userRepository;
+        this.patientRepository = patientRepository;
         this.passwordEncoder = passwordEncoder;
         this.authenticationManager = authenticationManager;
         this.jwtTokenService = jwtTokenService;
@@ -57,7 +62,9 @@ public class AuthenticationService {
         );
         user.setRole(UserRole.ROLE_PATIENT);
 
-        return toUserResponse(userRepository.save(user));
+        User savedUser = userRepository.save(user);
+        patientRepository.save(new Patient(savedUser));
+        return toUserResponse(savedUser);
     }
 
     @Transactional(readOnly = true)

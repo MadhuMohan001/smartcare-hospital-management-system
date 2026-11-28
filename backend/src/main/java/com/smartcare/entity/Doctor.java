@@ -54,6 +54,11 @@ public class Doctor {
     protected Doctor() {
     }
 
+    public Doctor(User user, Department department) {
+        this.user = user;
+        this.department = department;
+    }
+
     public Long getId() {
         return id;
     }

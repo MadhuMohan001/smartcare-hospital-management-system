@@ -1,6 +1,6 @@
 # SmartCare Backend
 
-The backend uses Java 21, Spring Boot 3, and Maven. It exposes an unauthenticated health endpoint, defines the initial hospital domain persistence model, and includes Spring Security, JWT infrastructure, and patient registration/login APIs. Hospital business workflows are not implemented.
+The backend uses Java 21, Spring Boot 3, and Maven. It provides patient registration/login, patient profiles, department and doctor management, weekly doctor schedules and available slots, appointment booking, and appointment status management. MySQL remains the persistence store, and the Hibernate schema mode is `none`; configure the required existing schema before running the application.
 
 ## Prerequisites
 
@@ -118,8 +118,8 @@ Enums are stored as strings so database values remain readable and are not tied 
 - User email and department name are unique and non-null. Patient/doctor user links and queue-entry appointment links are one-to-one unique foreign keys.
 - Consultation fees use `DECIMAL(10,2)`. Password storage allows up to 255 characters for a BCrypt hash; patient registration stores BCrypt-encoded passwords.
 - User and appointment creation/update timestamps and notification creation timestamps are populated in UTC by JPA lifecycle callbacks.
-- Doctor schedules have a unique constraint for the exact doctor, weekday, start-time, and end-time window. This prevents exact duplicates but not overlapping schedules.
-- Queue numbers are not globally unique. Enforcing uniqueness per doctor and appointment date requires the date to be part of a database constraint; because the requested queue fields do not include a queue date, this needs a later migration/design decision. Appointment double-booking and concurrent queue assignment also require transactional logic and database-level protection; entity constraints alone do not solve them.
+- Doctor schedules have a unique constraint for the exact doctor, weekday, start-time, and end-time window. The schedule service also rejects overlapping windows.
+- Queue numbers are not globally unique. Enforcing uniqueness per doctor and appointment date requires the date to be part of a database constraint; because the requested queue fields do not include a queue date, this needs a later migration/design decision. Appointment booking uses transactional pessimistic locks on the doctor and patient, and rechecks schedules/conflicts before saving. Direct database writes bypass these service safeguards.
 - `User.role` is an enum as requested here. The architecture document describes a possible separate role table; that more configurable model is not implemented in this initial entity task.
 - Hibernate schema generation remains `none` because no migrations have been established. Entity compilation and unit tests do not validate or create a MySQL schema.
 
@@ -129,30 +129,30 @@ Hibernate SQL statements are logged at DEBUG level for development; bind-paramet
 
 Request DTOs are in `com.smartcare.dto.request`, response DTOs are in `com.smartcare.dto.response`, and the existing health response remains in `com.smartcare.dto`. DTOs define API input/output contracts; entities represent persistence state. Controllers should validate requests and map to DTOs rather than accepting or returning JPA entities.
 
-Jakarta Validation constraints are declared on request record components. Controllers trigger them with `@Valid`; validation failures are translated into API errors by the global exception handler. Appointment dates use `@FutureOrPresent`, allowing bookings for today. Password fields exist only on request DTOs; response DTOs do not contain a password or hash. General patient and appointment responses omit address, emergency-contact, and appointment-reason fields to limit sensitive-data exposure.
+Jakarta Validation constraints are declared on request record components. Controllers trigger them with `@Valid`; validation failures are translated into API errors by the global exception handler. Appointment dates use `@FutureOrPresent`, allowing today's date through DTO validation; the booking service additionally requires the appointment start time to be later than the current UTC time. Password fields exist only on request DTOs; response DTOs do not contain a password or hash. General patient and appointment responses omit address, emergency-contact, and appointment-reason fields to limit sensitive-data exposure.
 
-Example request:
+Example booking request (details and access rules are documented in the workflow API section below):
 
 ```json
 {
   "doctorId": 12,
-  "appointmentDate": "2026-11-27",
+  "appointmentDate": "2027-01-15",
   "startTime": "10:30:00",
   "reason": "Consultation"
 }
 ```
 
-Illustrative response envelope for future appointment APIs:
+Example `ApiResponse` envelope:
 
 ```json
 {
   "success": true,
-  "message": "Appointment retrieved",
+  "message": "Appointment booked.",
   "data": {
     "id": 42,
     "patientId": 7,
     "doctorId": 12,
-    "appointmentDate": "2026-11-27",
+    "appointmentDate": "2027-01-15",
     "startTime": "10:30:00",
     "endTime": "11:00:00",
     "status": "BOOKED"
@@ -163,7 +163,7 @@ Illustrative response envelope for future appointment APIs:
 
 ## Spring Security and JWT Infrastructure
 
-The security configuration is stateless and uses bearer tokens. CSRF is disabled because requests authenticate with bearer tokens rather than browser-managed session cookies. `/api/health` and `/api/auth/**` are public; all other routes require authentication. Swagger/OpenAPI route patterns are also permitted for development, although no documentation dependency is included yet. No role-based route restrictions are configured.
+The security configuration is stateless and uses bearer tokens. CSRF is disabled because requests authenticate with bearer tokens rather than browser-managed session cookies. `/api/health` and `/api/auth/**` are public; all other routes require authentication. Role-based authorization is applied to patient, doctor, administrator, schedule, and appointment-management operations. Department and doctor browsing endpoints still require a valid authenticated token. Swagger/OpenAPI route patterns are also permitted for development, although no documentation dependency is included yet.
 
 `JwtTokenService` signs HS256 access tokens with the user's email as the subject. It does not place roles in the token: the authentication filter loads the current `User` and role from the database for each request. The `User.active` field controls whether the account can be authenticated, and the existing `UserRole` values are preserved as `ROLE_*` authorities.
 
@@ -300,8 +300,141 @@ Example validation error:
 }
 ```
 
+## Patient, Department, Doctor, Schedule, and Appointment APIs
+
+All endpoints in this section except the health and authentication routes require a valid JWT. Successful endpoints use the `ApiResponse` envelope unless noted as `204 No Content`. Requests are validated; malformed values and constraint violations return `400`, missing resources return `404`, duplicate/conflicting operations return `409`, unauthenticated requests return `401`, and authenticated callers without the required role or ownership return `403`.
+
+### Patient profiles
+
+| Method and path | Access | Behavior |
+|---|---|---|
+| `GET /api/patients/me` | Patient | Read the caller's profile. |
+| `PUT /api/patients/me` | Patient | Update date of birth, gender, address, and emergency contact. |
+| `GET /api/patients/{patientId}` | Patient owner, doctor with an appointment for that patient, or admin | Owners/admins receive the profile; assigned doctors receive only name, date of birth, and gender. |
+| `PUT /api/patients/{patientId}` | Admin | Update a patient's profile. |
+| `DELETE /api/patients/{patientId}` | Admin | Deactivate the patient's user account; returns `204`. |
+| `GET /api/patients/me/appointments` | Patient | List the caller's appointments with optional `date`, `status`, and Spring paging parameters. |
+
+`PUT /api/patients/me` request:
+
+```json
+{
+  "dateOfBirth": "1990-04-15",
+  "gender": "Female",
+  "address": "100 Main Street",
+  "emergencyContact": "555-0123"
+}
+```
+
+### Departments and doctors
+
+| Method and path | Access | Behavior |
+|---|---|---|
+| `GET /api/departments` / `GET /api/departments/{id}` | Authenticated | List active departments or read one active department. |
+| `GET /api/departments/{id}/doctors` | Authenticated | Page through active doctors in the department. |
+| `POST /api/departments` | Admin | Create a department; returns `201`. |
+| `PUT /api/departments/{id}` | Admin | Update a department. |
+| `DELETE /api/departments/{id}` | Admin | Soft-deactivate a department; returns `204`. |
+| `GET /api/doctors` / `GET /api/doctors/{doctorId}` | Authenticated | Browse active doctors or read one active doctor. |
+| `GET /api/doctors/search?name=...&departmentId=...` | Authenticated | Search active doctors; either filter may be omitted. |
+| `GET /api/doctors/department/{departmentId}` | Authenticated | Page through doctors in a department. |
+| `GET /api/doctors/me` | Doctor | Read the caller's doctor profile. |
+| `PUT /api/doctors/me` | Doctor | Update the caller's name, phone, specialization, and qualification. |
+| `POST /api/doctors` | Admin | Create a doctor account and profile; returns `201`. The admin supplies an initial password, which is BCrypt-encoded before saving. |
+| `PUT /api/doctors/{doctorId}` | Admin | Update doctor and department details. |
+| `DELETE /api/doctors/{doctorId}` | Admin | Soft-deactivate a doctor; returns `204`. |
+
+Admin doctor creation body (the `profile` uses the fields from `DoctorRequest`):
+
+```json
+{
+  "profile": {
+    "fullName": "Dr. Alex Example",
+    "email": "alex@example.com",
+    "phoneNumber": "555-0144",
+    "departmentId": 2,
+    "specialization": "Cardiology",
+    "qualification": "MD",
+    "experienceYears": 8,
+    "consultationFee": 125.00,
+    "averageConsultationMinutes": 30
+  },
+  "initialPassword": "set-a-temporary-password"
+}
+```
+
+### Doctor schedules and available slots
+
+| Method and path | Access | Behavior |
+|---|---|---|
+| `GET /api/doctors/{doctorId}/schedules` | Authenticated | List active weekly schedules. |
+| `GET /api/doctors/{doctorId}/slots?date=YYYY-MM-DD` | Authenticated | Return future, unbooked slots for that date. |
+| `POST /api/doctors/{doctorId}/schedules` | Owning doctor or admin | Create a weekly schedule; returns `201`. |
+| `PUT /api/schedules/{scheduleId}` | Owning doctor or admin | Change a schedule. |
+| `DELETE /api/schedules/{scheduleId}` | Owning doctor or admin | Soft-deactivate a schedule; returns `204`. |
+
+Schedule request:
+
+```json
+{
+  "dayOfWeek": "MONDAY",
+  "startTime": "09:00:00",
+  "endTime": "12:00:00",
+  "slotDurationMinutes": 30
+}
+```
+
+Schedule windows must have positive duration and cannot overlap another active schedule for the same doctor and weekday. Slot start times follow the configured duration grid. Date/time values are evaluated in UTC; times must have whole-minute precision.
+
+### Appointments
+
+| Method and path | Access | Behavior |
+|---|---|---|
+| `POST /api/appointments` | Patient | Book an available future slot; patient identity comes from the JWT, not the request. Returns `201`. |
+| `GET /api/appointments/my` | Patient | List the caller's appointments; optional `date`, `status`, `page`, `size`, and `sort` query parameters. |
+| `GET /api/appointments/{appointmentId}` | Patient owner, assigned doctor, or admin | Read one appointment. |
+| `GET /api/appointments/doctor/{doctorId}` | Owning doctor or admin | List appointments for a doctor with optional date/status filters and paging. |
+| `GET /api/appointments` | Admin | Search all appointments with optional date/status filters and paging. |
+| `PUT /api/appointments/{appointmentId}/cancel` | Patient who owns a future booked appointment | Cancel the appointment. No cancellation reason is collected or persisted. |
+| `PUT /api/appointments/{appointmentId}/status` | Assigned doctor or admin | Apply a permitted appointment status transition. |
+
+Booking request:
+
+```json
+{
+  "doctorId": 12,
+  "appointmentDate": "2027-01-15",
+  "startTime": "10:30:00",
+  "reason": "Consultation"
+}
+```
+
+The service checks the active doctor, department, schedule, slot grid, patient/doctor conflicts, and future date/time before saving. Concurrent bookings for the same doctor or patient are serialized with database row locks. Cancelled appointments no longer reserve a slot. Status transitions are `BOOKED` to `CHECKED_IN`, `CANCELLED`, or `NO_SHOW`; `CHECKED_IN` to `IN_PROGRESS`; and `IN_PROGRESS` to `COMPLETED`. A booking cannot be marked `NO_SHOW` before its start time. Cancellation reasons and queue management are not implemented.
+
+Example appointment response data:
+
+```json
+{
+  "id": 42,
+  "patientId": 7,
+  "doctorId": 12,
+  "appointmentDate": "2027-01-15",
+  "startTime": "10:30:00",
+  "endTime": "11:00:00",
+  "status": "BOOKED",
+  "createdAt": "2026-11-28T10:00:00",
+  "updatedAt": "2026-11-28T10:00:00"
+}
+```
+
+To try these flows in Postman, register and log in as a patient, then add the login response's token as **Authorization → Bearer Token**. Create departments, doctor accounts, and schedules as an admin (or add the token for the owning doctor to manage that doctor's schedule). Use the slots endpoint to find a valid date/time, then book as the patient. The shared header for protected API requests is:
+
+```http
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
 ## Repository Layer
 
 Spring Data JPA repository interfaces are in `com.smartcare.repository`. Each repository extends `JpaRepository`, which provides common persistence operations such as saving, deleting, finding by ID, paging, and sorting. Spring Data derives the additional queries from method names and the entity property paths; for example, `findByUser_Id` follows the entity's `user` relationship to its `id`. Methods returning `Page` accept a `Pageable` argument to limit and page potentially large results.
 
-Repositories provide data access only. They do not implement appointment booking, authorization, or concurrency rules; those belong in later service-layer work.
+Business rules and role/ownership checks live in the service and controller layers; repositories provide ordinary queries plus the locking reads used during schedule changes and appointment booking. Hibernate schema generation remains disabled, so the existing MySQL schema must include the entity mappings used by these APIs. No schema migration was added as part of these workflows.

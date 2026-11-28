@@ -39,6 +39,10 @@ public class Patient {
     protected Patient() {
     }
 
+    public Patient(User user) {
+        this.user = user;
+    }
+
     public Long getId() {
         return id;
     }
